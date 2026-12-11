@@ -121,9 +121,15 @@ public class InventoryServiceImpl implements InventoryService {
         return findByID(inventory.getId());
     }
 
+    @Transactional
     @Override
     public InventoryDetalleDTO confirmarVenta(Long productId, InventoryCantidadDTO cantidadDTO) {
         Long cantidad = cantidadDTO.getCantidad();
+        Long orderId = cantidadDTO.getOrderId();
+        if (orderId == null) {
+            throw new InventoryException("El orderId es obligatorio para confirmar una venta");
+        }
+
         Inventory inventory = modificarAtomico(
                 Criteria.where("productId").is(productId).and("stockReservado").gte(cantidad),
                 new Update().inc("stockReservado", -cantidad));
@@ -131,6 +137,10 @@ public class InventoryServiceImpl implements InventoryService {
             buscarPorProducto(productId);
             throw new InventoryException("Error: Se estan intentado confirmar mas productos de los reservados");
         }
+
+        // Las unidades confirmadas salen del inventario físico: queda la SALIDA ligada a la orden
+        registrarEnHistorial(inventory, "SALIDA", cantidad, orderId);
+        log.info("Venta confirmada: " + cantidad + " unidades del producto " + productId + " para la orden " + orderId);
         return findByID(inventory.getId());
     }
 
@@ -224,7 +234,13 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     private void registrarEnHistorial(Inventory inventory, String tipo, Long cantidad) {
-        this.movimientoRepository.insert(nuevoMovimiento(inventory, tipo, cantidad, LocalDateTime.now()));
+        registrarEnHistorial(inventory, tipo, cantidad, null);
+    }
+
+    private void registrarEnHistorial(Inventory inventory, String tipo, Long cantidad, Long orderId) {
+        MovimientoInventario mov = nuevoMovimiento(inventory, tipo, cantidad, LocalDateTime.now());
+        mov.setOrderId(orderId);
+        this.movimientoRepository.insert(mov);
     }
 
     private MovimientoInventario nuevoMovimiento(Inventory inventory, String tipo, Long cantidad, LocalDateTime fecha) {
@@ -274,6 +290,7 @@ public class InventoryServiceImpl implements InventoryService {
                     m.setTipo(mov.getTipo());
                     m.setCantidad(mov.getCantidad());
                     m.setFecha(mov.getFecha());
+                    m.setOrderId(mov.getOrderId());
                     return m;
                 }).toList());
         return dto;

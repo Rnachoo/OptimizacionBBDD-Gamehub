@@ -17,4 +17,5 @@ public class MovimientoDetalleDTO {
     private String tipo;
     private Long cantidad;
     private LocalDateTime fecha;
+    private Long orderId;
 }

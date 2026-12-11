@@ -27,4 +27,5 @@ public class MovimientoInventario {
     private String tipo;
     private Long cantidad;
     private LocalDateTime fecha;
+    private Long orderId;
 }

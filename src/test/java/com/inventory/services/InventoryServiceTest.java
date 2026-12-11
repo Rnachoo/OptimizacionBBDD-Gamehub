@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -97,6 +98,25 @@ public class InventoryServiceTest {
         assertThat(resultado).hasSize(1);
         assertThat(resultado.get(0).getMovimientosDTO()).hasSize(1);
         verify(movimientoRepository, times(1)).findByInventoryIdIn(anyList());
+    }
+
+    @Test
+    @DisplayName("Debe exponer el orderId de los movimientos en el historial")
+    public void shouldExposeOrderIdInHistorial() {
+        MovimientoInventario mov = new MovimientoInventario();
+        mov.setId("m2");
+        mov.setInventoryId(ID);
+        mov.setProductId(100L);
+        mov.setTipo("SALIDA");
+        mov.setCantidad(5L);
+        mov.setOrderId(900L);
+        mov.setFecha(LocalDateTime.now());
+        when(inventoryRepository.findAll()).thenReturn(List.of(inventario));
+        when(movimientoRepository.findByInventoryIdIn(List.of(ID))).thenReturn(List.of(mov));
+
+        List<InventoryDetalleDTO> resultado = inventoryService.findAll();
+
+        assertThat(resultado.get(0).getMovimientosDTO().get(0).getOrderId()).isEqualTo(900L);
     }
 
     @Test
@@ -289,14 +309,52 @@ public class InventoryServiceTest {
     }
 
     @Test
-    @DisplayName("Debe confirmar la venta restando del stock reservado")
+    @DisplayName("Debe confirmar la venta restando del reservado y registrando una SALIDA con el orderId")
     public void shouldConfirmarVenta() {
         InventoryCantidadDTO dto = new InventoryCantidadDTO();
         dto.setCantidad(5L);
+        dto.setOrderId(900L);
         cuandoModificaDevuelve(copiaCon(50, 5));
         cuandoBuscaPorIdDevuelve(copiaCon(50, 5));
 
         assertThat(inventoryService.confirmarVenta(100L, dto).getStockReservado()).isEqualTo(5L);
+
+        ArgumentCaptor<MovimientoInventario> captor = ArgumentCaptor.forClass(MovimientoInventario.class);
+        verify(movimientoRepository).insert(captor.capture());
+        MovimientoInventario salida = captor.getValue();
+        assertThat(salida.getTipo()).isEqualTo("SALIDA");
+        assertThat(salida.getCantidad()).isEqualTo(5L);
+        assertThat(salida.getOrderId()).isEqualTo(900L);
+        assertThat(salida.getInventoryId()).isEqualTo(ID);
+    }
+
+    @Test
+    @DisplayName("Debe rechazar la confirmación de venta sin orderId")
+    public void shouldRejectConfirmarVentaWithoutOrderId() {
+        InventoryCantidadDTO dto = new InventoryCantidadDTO();
+        dto.setCantidad(5L);
+
+        assertThatThrownBy(() -> inventoryService.confirmarVenta(100L, dto))
+                .isInstanceOf(InventoryException.class)
+                .hasMessageContaining("orderId");
+        verify(mongoTemplate, never()).findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(Inventory.class));
+        verify(movimientoRepository, never()).insert(any(MovimientoInventario.class));
+    }
+
+    @Test
+    @DisplayName("No debe registrar SALIDA si se confirman más unidades de las reservadas")
+    public void shouldNotRegisterSalidaWhenConfirmExceedsReserved() {
+        InventoryCantidadDTO dto = new InventoryCantidadDTO();
+        dto.setCantidad(99L);
+        dto.setOrderId(900L);
+        cuandoModificaDevuelve(null);
+        when(inventoryRepository.findByProductId(100L)).thenReturn(List.of(inventario));
+
+        assertThatThrownBy(() -> inventoryService.confirmarVenta(100L, dto))
+                .isInstanceOf(InventoryException.class)
+                .hasMessageContaining("reservados");
+        verify(movimientoRepository, never()).insert(any(MovimientoInventario.class));
     }
 
     @Test

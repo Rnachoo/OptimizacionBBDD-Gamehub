@@ -27,7 +27,8 @@ const reglasMovimientos = {
       productId:   { bsonType: ["long", "int"], minimum: 1 },
       tipo:        { enum: ["ENTRADA", "SALIDA"], description: "Solo ENTRADA o SALIDA" },
       cantidad:    { bsonType: ["long", "int"], minimum: 1, description: "Mayor que cero" },
-      fecha:       { bsonType: "date" }
+      fecha:       { bsonType: "date" },
+      orderId:     { bsonType: ["long", "int"], minimum: 1, description: "Orden de Oracle que originó la salida (opcional)" }
     }
   }
 };

@@ -42,7 +42,8 @@ public class DevDataSeeder {
                 MovimientoDetalleDTO mov = new MovimientoDetalleDTO();
                 mov.setProductId((Long) d[0]);
                 mov.setTipo("ENTRADA");
-                mov.setCantidad((Long) d[1]);
+                // La ENTRADA inicial cubre todo el stock físico: disponible + reservado
+                mov.setCantidad((Long) d[1] + (Long) d[2]);
                 dto.setMovimientosDTO(List.of(mov));
 
                 service.save(dto);
