@@ -27,16 +27,22 @@ import java.util.List;
 @Configuration
 public class SecurityConfig {
 
-    @Value("${jwt.secret:EstaEsUnaClaveSecretaSuperSeguraYLargaDeAlMenos32Caracteres}")
-    private String secret;
-
     // Origenes permitidos por CORS, separados por coma. Por defecto solo local.
     // En el despliegue se define con la variable de entorno CORS_ALLOWED_ORIGINS.
     @Value("${cors.allowed-origins:http://localhost:5173,http://localhost:3000}")
     private String[] allowedOrigins;
 
+    // El secreto viene de la variable de entorno JWT_SECRET y no tiene valor por defecto:
+    // sin ella (o con menos de 32 caracteres) la aplicación no arranca. Con el perfil "dev" no se usa.
     @Bean
-    public JwtDecoder jwtDecoder() {
+    @Profile("!dev")
+    public JwtDecoder jwtDecoder(@Value("${jwt.secret:}") String secret) {
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("Falta la variable de entorno JWT_SECRET (mínimo 32 caracteres)");
+        }
+        if (secret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException("JWT_SECRET debe tener al menos 32 caracteres para firmar con HS256");
+        }
         SecretKey key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
         return NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
     }

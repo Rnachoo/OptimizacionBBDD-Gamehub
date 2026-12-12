@@ -7,12 +7,14 @@ import com.inventory.models.dtos.*;
 import com.inventory.repositories.InventoryRepository;
 import com.inventory.repositories.MovimientoRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.MongoExpression;
 import org.springframework.data.mongodb.core.BulkOperations;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -82,17 +84,29 @@ public class InventoryServiceImpl implements InventoryService {
         return findByID(inventory.getId());
     }
 
+    @Transactional
     @Override
     public InventoryDetalleDTO updateCantidadDisponible(String id, InventoryUpdateCantidadDisponibleDTO dto) {
-        if (dto.getStockDisponible() < 0) {
+        Long nuevo = dto.getStockDisponible();
+        if (nuevo < 0) {
             throw new InventoryException("El stock disponible no puede quedar en negativo.");
         }
-        // Atómico: solo modifica stockDisponible en una operación, sin leer y guardar el documento completo
-        Inventory inventory = modificarAtomico(Criteria.where("_id").is(id),
-                new Update().set("stockDisponible", dto.getStockDisponible()));
-        if (inventory == null) {
+        // Atómico: devuelve el documento ANTERIOR en la misma operación que aplica el cambio,
+        // así la diferencia es exacta aunque otro proceso modifique el stock al mismo tiempo
+        Inventory anterior = this.mongoTemplate.findAndModify(
+                new Query(Criteria.where("_id").is(id)),
+                new Update().set("stockDisponible", nuevo).set("fechaUltimaActualizacion", LocalDateTime.now()),
+                FindAndModifyOptions.options().returnNew(false), Inventory.class);
+        if (anterior == null) {
             throw new InventoryException("Inventario con ID " + id + " no encontrado");
         }
+
+        // El ajuste queda en el historial como ENTRADA o SALIDA por la diferencia
+        long diferencia = nuevo - anterior.getStockDisponible();
+        if (diferencia != 0) {
+            registrarEnHistorial(anterior, diferencia > 0 ? "ENTRADA" : "SALIDA", Math.abs(diferencia));
+        }
+        log.info("Ajuste manual del inventario " + id + ": " + anterior.getStockDisponible() + " -> " + nuevo);
         return findByID(id);
     }
 
@@ -224,6 +238,50 @@ public class InventoryServiceImpl implements InventoryService {
         this.movimientoRepository.insert(entradas);
         log.info("Reposición masiva: " + ids.size() + " inventarios repuestos");
         return ids.stream().map(this::findByID).toList();
+    }
+
+    // Compara el stock físico con el saldo del historial (equivalente a prc_auditar_historial_stock de Oracle)
+    @Override
+    public ConciliacionDTO conciliar(String id) {
+        Inventory inventory = buscar(id);
+
+        // Un solo $group en el servidor: suma las cantidades por tipo sin traer el historial a la aplicación
+        Aggregation agregacion = Aggregation.newAggregation(
+                Aggregation.match(Criteria.where("inventoryId").is(id)),
+                Aggregation.group("tipo").sum("cantidad").as("total"));
+
+        long entradas = 0L;
+        long salidas = 0L;
+        for (Document doc : this.mongoTemplate
+                .aggregate(agregacion, MovimientoInventario.class, Document.class).getMappedResults()) {
+            long total = ((Number) doc.get("total")).longValue();
+            if ("ENTRADA".equals(doc.getString("_id"))) {
+                entradas = total;
+            } else if ("SALIDA".equals(doc.getString("_id"))) {
+                salidas = total;
+            }
+        }
+
+        long fisico = stockFisico(inventory);
+        long saldo = entradas - salidas;
+
+        ConciliacionDTO dto = new ConciliacionDTO();
+        dto.setInventoryId(inventory.getId());
+        dto.setProductId(inventory.getProductId());
+        dto.setStockDisponible(inventory.getStockDisponible());
+        dto.setStockReservado(inventory.getStockReservado());
+        dto.setStockFisico(fisico);
+        dto.setTotalEntradas(entradas);
+        dto.setTotalSalidas(salidas);
+        dto.setSaldoHistorial(saldo);
+        dto.setDiferencia(fisico - saldo);
+        dto.setCuadra(fisico == saldo);
+        return dto;
+    }
+
+    // Unidades físicas del producto. Si se agregan más estados de stock, se suman aquí
+    private long stockFisico(Inventory inventory) {
+        return inventory.getStockDisponible() + inventory.getStockReservado();
     }
 
     // Equivalente al FOR UPDATE de Oracle: el filtro y el $inc ocurren en una sola operación atómica

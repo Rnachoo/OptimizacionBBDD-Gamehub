@@ -6,6 +6,7 @@ import com.inventory.models.MovimientoInventario;
 import com.inventory.models.dtos.*;
 import com.inventory.repositories.InventoryRepository;
 import com.inventory.repositories.MovimientoRepository;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
+import org.springframework.data.mongodb.core.aggregation.AggregationResults;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 
@@ -192,17 +195,51 @@ public class InventoryServiceTest {
     }
 
     @Test
-    @DisplayName("Debe actualizar el stock disponible de forma atómica")
+    @DisplayName("Debe actualizar el stock disponible de forma atómica y registrar una ENTRADA por la diferencia")
     public void shouldUpdateCantidadDisponibleAtomically() {
         InventoryUpdateCantidadDisponibleDTO dto = new InventoryUpdateCantidadDisponibleDTO();
         dto.setStockDisponible(80L);
-        cuandoModificaDevuelve(copiaCon(80, 10));
+        cuandoModificaDevuelve(copiaCon(50, 10));
         cuandoBuscaPorIdDevuelve(copiaCon(80, 10));
 
         InventoryDetalleDTO resultado = inventoryService.updateCantidadDisponible(ID, dto);
 
         assertThat(resultado.getStockDisponible()).isEqualTo(80L);
         verify(inventoryRepository, never()).save(any());
+        ArgumentCaptor<MovimientoInventario> captor = ArgumentCaptor.forClass(MovimientoInventario.class);
+        verify(movimientoRepository).insert(captor.capture());
+        assertThat(captor.getValue().getTipo()).isEqualTo("ENTRADA");
+        assertThat(captor.getValue().getCantidad()).isEqualTo(30L);
+        assertThat(captor.getValue().getOrderId()).isNull();
+    }
+
+    @Test
+    @DisplayName("Debe registrar una SALIDA si el ajuste manual baja el stock")
+    public void shouldRegisterSalidaWhenUpdateLowersStock() {
+        InventoryUpdateCantidadDisponibleDTO dto = new InventoryUpdateCantidadDisponibleDTO();
+        dto.setStockDisponible(20L);
+        cuandoModificaDevuelve(copiaCon(50, 10));
+        cuandoBuscaPorIdDevuelve(copiaCon(20, 10));
+
+        inventoryService.updateCantidadDisponible(ID, dto);
+
+        ArgumentCaptor<MovimientoInventario> captor = ArgumentCaptor.forClass(MovimientoInventario.class);
+        verify(movimientoRepository).insert(captor.capture());
+        assertThat(captor.getValue().getTipo()).isEqualTo("SALIDA");
+        assertThat(captor.getValue().getCantidad()).isEqualTo(30L);
+    }
+
+    @Test
+    @DisplayName("No debe registrar movimiento si el ajuste deja el mismo stock")
+    public void shouldNotRegisterMovementWhenStockUnchanged() {
+        InventoryUpdateCantidadDisponibleDTO dto = new InventoryUpdateCantidadDisponibleDTO();
+        dto.setStockDisponible(50L);
+        cuandoModificaDevuelve(copiaCon(50, 10));
+        cuandoBuscaPorIdDevuelve(copiaCon(50, 10));
+
+        inventoryService.updateCantidadDisponible(ID, dto);
+
+        verify(movimientoRepository, never()).insert(any(MovimientoInventario.class));
     }
 
     @Test
@@ -355,6 +392,65 @@ public class InventoryServiceTest {
                 .isInstanceOf(InventoryException.class)
                 .hasMessageContaining("reservados");
         verify(movimientoRepository, never()).insert(any(MovimientoInventario.class));
+    }
+
+    private void cuandoElHistorialSuma(long entradas, long salidas) {
+        List<Document> grupos = new java.util.ArrayList<>();
+        if (entradas > 0) grupos.add(new Document("_id", "ENTRADA").append("total", entradas));
+        if (salidas > 0) grupos.add(new Document("_id", "SALIDA").append("total", salidas));
+        when(mongoTemplate.aggregate(any(Aggregation.class), eq(MovimientoInventario.class), eq(Document.class)))
+                .thenReturn(new AggregationResults<>(grupos, new Document()));
+    }
+
+    @Test
+    @DisplayName("Debe conciliar cuando el stock físico coincide con el saldo del historial")
+    public void shouldConciliarWhenBalanced() {
+        when(inventoryRepository.findById(ID)).thenReturn(Optional.of(copiaCon(40, 20)));
+        cuandoElHistorialSuma(65L, 5L);
+
+        ConciliacionDTO dto = inventoryService.conciliar(ID);
+
+        assertThat(dto.getStockFisico()).isEqualTo(60L);
+        assertThat(dto.getSaldoHistorial()).isEqualTo(60L);
+        assertThat(dto.getDiferencia()).isZero();
+        assertThat(dto.isCuadra()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Debe informar la diferencia cuando el historial no cuadra con el stock")
+    public void shouldReportDifferenceWhenNotBalanced() {
+        when(inventoryRepository.findById(ID)).thenReturn(Optional.of(copiaCon(40, 20)));
+        cuandoElHistorialSuma(50L, 0L);
+
+        ConciliacionDTO dto = inventoryService.conciliar(ID);
+
+        assertThat(dto.getTotalEntradas()).isEqualTo(50L);
+        assertThat(dto.getTotalSalidas()).isZero();
+        assertThat(dto.getDiferencia()).isEqualTo(10L);
+        assertThat(dto.isCuadra()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Debe tratar un historial vacío como saldo cero")
+    public void shouldConciliarWithEmptyHistorial() {
+        when(inventoryRepository.findById(ID)).thenReturn(Optional.of(copiaCon(40, 20)));
+        cuandoElHistorialSuma(0L, 0L);
+
+        ConciliacionDTO dto = inventoryService.conciliar(ID);
+
+        assertThat(dto.getSaldoHistorial()).isZero();
+        assertThat(dto.getDiferencia()).isEqualTo(60L);
+        assertThat(dto.isCuadra()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Debe lanzar excepción al conciliar un inventario que no existe")
+    public void shouldThrowWhenConciliarNotFound() {
+        when(inventoryRepository.findById("x")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> inventoryService.conciliar("x"))
+                .isInstanceOf(InventoryException.class)
+                .hasMessageContaining("no encontrado");
     }
 
     @Test

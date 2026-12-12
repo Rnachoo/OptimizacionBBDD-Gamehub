@@ -1,5 +1,6 @@
 package com.inventory.services;
 
+import com.inventory.models.dtos.ConciliacionDTO;
 import com.inventory.models.dtos.InventoryCantidadDTO;
 import com.inventory.models.dtos.InventoryDetalleDTO;
 import com.inventory.models.dtos.InventoryMinimoDTO;
@@ -22,5 +23,6 @@ public interface InventoryService {
     InventoryDetalleDTO registrarMovimiento(String id, InventoryMovimientoDTO movimientoDTO);
     InventoryDetalleDTO actualizarStockMinimo(String id, InventoryMinimoDTO minimoDTO);
     List<InventoryDetalleDTO> reponerStockBajo();
+    ConciliacionDTO conciliar(String id);
 
 }

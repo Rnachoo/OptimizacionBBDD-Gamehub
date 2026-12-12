@@ -1,6 +1,7 @@
 package com.inventory.controllers;
 
 import com.inventory.assemblers.InventoryModelAssembler;
+import com.inventory.models.dtos.ConciliacionDTO;
 import com.inventory.models.dtos.InventoryCantidadDTO;
 import com.inventory.models.dtos.InventoryDetalleDTO;
 import com.inventory.models.dtos.InventoryMinimoDTO;
@@ -99,7 +100,7 @@ public class InventoryController {
 
     //Actualizar Stock disponible
     @PatchMapping("/{id}/cantidad")
-    @Operation(summary = "Actualizar stock disponíble", description = "Modifica manualmente la cantidad disponible del inventario")
+    @Operation(summary = "Actualizar stock disponíble", description = "Modifica manualmente la cantidad disponible y registra la diferencia como ENTRADA o SALIDA en el historial")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200" , description = "Stock actualizado con éxito"),
             @ApiResponse(responseCode = "400", description = "El stock disponible no puede quedar en negativo"),
@@ -213,6 +214,22 @@ public class InventoryController {
     ){
         InventoryDetalleDTO response = inventoryService.actualizarStockMinimo(id, minimoDTO);
         return ResponseEntity.ok(inventoryModelAssembler.toModel(response));
+    }
+
+    //Conciliar el stock con el historial
+    @GetMapping("/{id}/conciliacion")
+    @Operation(summary = "Conciliar inventario", description = "Compara el stock físico (disponible + reservado) con el saldo del historial (entradas - salidas)")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Conciliación calculada",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ConciliacionDTO.class))),
+            @ApiResponse(responseCode = "404", description = "Inventario no encontrado")
+    })
+    public ResponseEntity<ConciliacionDTO> conciliar(
+            @Parameter(description = "ID del inventario", required = true, example = "1")
+            @PathVariable String id
+    ){
+        return ResponseEntity.ok(inventoryService.conciliar(id));
     }
 
     //Reposición masiva
