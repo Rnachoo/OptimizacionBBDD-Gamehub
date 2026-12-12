@@ -15,10 +15,9 @@ public class InventoryDetalleDTO {
     private Long productId;
     private Long stockDisponible;
     private Long stockReservado;
+    private Long stockEnTransito;
     private Long stockMinimo;
     private String ubicacion;
+    private String codigoSeguimiento;
     private List<MovimientoDetalleDTO> movimientosDTO;
-
-
-
 }

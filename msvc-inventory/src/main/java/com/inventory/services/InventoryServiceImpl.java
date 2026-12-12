@@ -1,6 +1,7 @@
 package com.inventory.services;
 
 import com.inventory.exceptions.InventoryException;
+import com.inventory.models.Envio;
 import com.inventory.models.Inventory;
 import com.inventory.models.MovimientoInventario;
 import com.inventory.models.dtos.*;
@@ -39,6 +40,9 @@ public class InventoryServiceImpl implements InventoryService {
 
     @Autowired
     private MongoTemplate mongoTemplate;
+
+    @Autowired
+    private EnvioService envioService;
 
     @Override
     public List<InventoryDetalleDTO> findAllByProduct(Long productId) {
@@ -114,8 +118,8 @@ public class InventoryServiceImpl implements InventoryService {
     @Override
     public void deleteById(String id) {
         Inventory inventory = buscar(id);
-        if (inventory.getStockReservado() > 0) {
-            throw new InventoryException("No se puede eliminar el inventario dado que hay productos reservados");
+        if (inventory.getStockReservado() > 0 || enTransito(inventory) > 0) {
+            throw new InventoryException("No se puede eliminar el inventario dado que hay productos reservados o en tránsito");
         }
         this.movimientoRepository.deleteByInventoryId(id);
         this.inventoryRepository.delete(inventory);
@@ -144,18 +148,20 @@ public class InventoryServiceImpl implements InventoryService {
             throw new InventoryException("El orderId es obligatorio para confirmar una venta");
         }
 
-        Inventory inventory = modificarAtomico(
-                Criteria.where("productId").is(productId).and("stockReservado").gte(cantidad),
-                new Update().inc("stockReservado", -cantidad));
-        if (inventory == null) {
-            buscarPorProducto(productId);
+        // Las unidades siguen reservadas hasta que el envío se despache: aquí solo se valida
+        // que alcance lo reservado y se crea (o completa) el envío de la orden
+        Inventory inventory = buscarPorProducto(productId);
+        if (inventory.getStockReservado() < cantidad) {
             throw new InventoryException("Error: Se estan intentado confirmar mas productos de los reservados");
         }
 
-        // Las unidades confirmadas salen del inventario físico: queda la SALIDA ligada a la orden
-        registrarEnHistorial(inventory, "SALIDA", cantidad, orderId);
-        log.info("Venta confirmada: " + cantidad + " unidades del producto " + productId + " para la orden " + orderId);
-        return findByID(inventory.getId());
+        Envio envio = this.envioService.registrarItem(orderId, productId, cantidad);
+
+        log.info("Venta confirmada: " + cantidad + " unidades del producto " + productId + " para la orden " + orderId
+                + " (envío " + envio.getCodigoSeguimiento() + ")");
+        InventoryDetalleDTO dto = findByID(inventory.getId());
+        dto.setCodigoSeguimiento(envio.getCodigoSeguimiento());
+        return dto;
     }
 
     @Override
@@ -270,6 +276,7 @@ public class InventoryServiceImpl implements InventoryService {
         dto.setProductId(inventory.getProductId());
         dto.setStockDisponible(inventory.getStockDisponible());
         dto.setStockReservado(inventory.getStockReservado());
+        dto.setStockEnTransito(enTransito(inventory));
         dto.setStockFisico(fisico);
         dto.setTotalEntradas(entradas);
         dto.setTotalSalidas(salidas);
@@ -279,9 +286,14 @@ public class InventoryServiceImpl implements InventoryService {
         return dto;
     }
 
-    // Unidades físicas del producto. Si se agregan más estados de stock, se suman aquí
+    // Unidades físicas del producto: disponible + reservado + en tránsito.
+    // Si se agregan más estados de stock (p. ej. en revisión), se suman aquí
     private long stockFisico(Inventory inventory) {
-        return inventory.getStockDisponible() + inventory.getStockReservado();
+        return inventory.getStockDisponible() + inventory.getStockReservado() + enTransito(inventory);
+    }
+
+    private long enTransito(Inventory inventory) {
+        return inventory.getStockEnTransito() == null ? 0L : inventory.getStockEnTransito();
     }
 
     // Equivalente al FOR UPDATE de Oracle: el filtro y el $inc ocurren en una sola operación atómica
@@ -337,6 +349,7 @@ public class InventoryServiceImpl implements InventoryService {
         dto.setProductId(inventory.getProductId());
         dto.setStockDisponible(inventory.getStockDisponible());
         dto.setStockReservado(inventory.getStockReservado());
+        dto.setStockEnTransito(enTransito(inventory));
         dto.setStockMinimo(inventory.getStockMinimo());
         dto.setUbicacion(inventory.getUbicacion());
         dto.setMovimientosDTO(movimientos.stream()
