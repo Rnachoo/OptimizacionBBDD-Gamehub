@@ -25,6 +25,11 @@ public class Inventory {
 
     private Long stockDisponible;
     private Long stockReservado;
+
+    // Unidades despachadas que aún no se entregan. Con 0 por defecto, los documentos
+    // anteriores a N1 no dan null en Java (igual se corre la migración para los filtros de Mongo)
+    private Long stockEnTransito = 0L;
+
     private Long stockMinimo;
     private String ubicacion;
     private LocalDateTime fechaUltimaActualizacion;
