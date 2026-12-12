@@ -172,12 +172,12 @@ public class InventoryController {
 
     //Confirmar una venta
     @PutMapping("/producto/{productId}/confirmar-venta")
-    @Operation(summary = "Confirmar Venta", description = "Resta definitivamente las unidades del stock reservado")
+    @Operation(summary = "Confirmar Venta", description = "Confirma las unidades reservadas de una orden y crea (o completa) su envío en PENDIENTE_DESPACHO. El stock sigue reservado hasta el despacho; la respuesta incluye el código de seguimiento")
     @ApiResponses(value = {
-            @ApiResponse(responseCode = "200", description = "Venta confirmada exitosamente",
+            @ApiResponse(responseCode = "200", description = "Venta confirmada y envío creado",
                     content = @Content(mediaType = "application/json",
                             schema = @Schema(implementation = InventoryDetalleDTO.class))),
-            @ApiResponse(responseCode = "400", description = "Se intentan confirmar más productos de los que hay reservados"),
+            @ApiResponse(responseCode = "400", description = "Se intentan confirmar más productos de los reservados, o la orden ya tiene confirmado ese producto"),
             @ApiResponse(responseCode = "404", description = "Inventario no encontrado para el producto")
     })
     public ResponseEntity<EntityModel<InventoryDetalleDTO>> confirmarVenta (
@@ -218,7 +218,7 @@ public class InventoryController {
 
     //Conciliar el stock con el historial
     @GetMapping("/{id}/conciliacion")
-    @Operation(summary = "Conciliar inventario", description = "Compara el stock físico (disponible + reservado) con el saldo del historial (entradas - salidas)")
+    @Operation(summary = "Conciliar inventario", description = "Compara el stock físico (disponible + reservado + en tránsito) con el saldo del historial (entradas - salidas)")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Conciliación calculada",
                     content = @Content(mediaType = "application/json",
@@ -234,7 +234,7 @@ public class InventoryController {
 
     //Reposición masiva
     @PostMapping("/reposicion")
-    @Operation(summary = "Reposición masiva", description = "Lleva cada inventario con stock bajo hasta el doble de su mínimo y registra una ENTRADA por cada uno")
+    @Operation(summary = "Reposición masiva", description = "Lleva cada inventario con stock bajo hasta el doble de su mínimo y registra una ENTRADA por cada uno. Omite los que cambiaron de stock mientras se leían")
     public ResponseEntity<CollectionModel<EntityModel<InventoryDetalleDTO>>> reponerStockBajo(){
         List<EntityModel<InventoryDetalleDTO>> repuestos = inventoryService.reponerStockBajo()
                 .stream()

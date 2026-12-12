@@ -77,6 +77,12 @@ public class SecurityConfig {
                         // MANTENIMIENTO Y CONTROL (POST, PATCH, DELETE): Crear, modificar cantidades manualmente o borrar (Solo ADMIN)
                         .requestMatchers("/api/v1/inventories/**").hasRole("ADMIN")
 
+                        // ENVÍOS: consultar el seguimiento (GET) lo pueden hacer ADMIN y USER
+                        .requestMatchers(HttpMethod.GET, "/api/v1/envios/**").hasAnyRole("ADMIN", "USER")
+
+                        // ENVÍOS: cambiar estados a mano o simular el escaneo del transportista (PUT, POST): solo ADMIN
+                        .requestMatchers("/api/v1/envios/**").hasRole("ADMIN")
+
                         .anyRequest().authenticated())
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt.jwtAuthenticationConverter(converter)))

@@ -12,7 +12,6 @@ import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.MongoExpression;
-import org.springframework.data.mongodb.core.BulkOperations;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
@@ -216,7 +215,8 @@ public class InventoryServiceImpl implements InventoryService {
         return findByID(id);
     }
 
-    // Equivalente a BULK COLLECT + FORALL: se envían todas las actualizaciones en un solo viaje (bulkWrite)
+    // Un findAndModify por inventario cuyo filtro incluye el stock que se leyó: si otro proceso lo
+    // cambió entre la lectura y la escritura, no matchea, se omite y no queda ENTRADA sin respaldo
     @Transactional
     @Override
     public List<InventoryDetalleDTO> reponerStockBajo() {
@@ -226,21 +226,26 @@ public class InventoryServiceImpl implements InventoryService {
         if (bajos.isEmpty()) return List.of();
 
         LocalDateTime ahora = LocalDateTime.now();
-        BulkOperations bulk = this.mongoTemplate.bulkOps(BulkOperations.BulkMode.ORDERED, Inventory.class);
         List<MovimientoInventario> entradas = new ArrayList<>();
         List<String> ids = new ArrayList<>();
 
         for (Inventory inv : bajos) {
             long cantidad = inv.getStockMinimo() * 2 - inv.getStockDisponible();
             if (cantidad <= 0) continue;
-            bulk.updateOne(new Query(Criteria.where("_id").is(inv.getId())),
-                    new Update().inc("stockDisponible", cantidad).set("fechaUltimaActualizacion", ahora));
-            entradas.add(nuevoMovimiento(inv, "ENTRADA", cantidad, ahora));
-            ids.add(inv.getId());
+
+            Inventory repuesto = this.mongoTemplate.findAndModify(
+                    new Query(Criteria.where("_id").is(inv.getId()).and("stockDisponible").is(inv.getStockDisponible())),
+                    new Update().inc("stockDisponible", cantidad).set("fechaUltimaActualizacion", ahora),
+                    FindAndModifyOptions.options().returnNew(true), Inventory.class);
+            if (repuesto == null) {
+                log.warn("Reposición omitida: el stock del inventario " + inv.getId() + " cambió mientras se leía");
+                continue;
+            }
+            entradas.add(nuevoMovimiento(repuesto, "ENTRADA", cantidad, ahora));
+            ids.add(repuesto.getId());
         }
         if (ids.isEmpty()) return List.of();
 
-        bulk.execute();
         this.movimientoRepository.insert(entradas);
         log.info("Reposición masiva: " + ids.size() + " inventarios repuestos");
         return ids.stream().map(this::findByID).toList();

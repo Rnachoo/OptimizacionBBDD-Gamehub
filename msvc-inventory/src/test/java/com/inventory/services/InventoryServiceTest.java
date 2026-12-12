@@ -1,6 +1,7 @@
 package com.inventory.services;
 
 import com.inventory.exceptions.InventoryException;
+import com.inventory.models.Envio;
 import com.inventory.models.Inventory;
 import com.inventory.models.MovimientoInventario;
 import com.inventory.models.dtos.*;
@@ -46,6 +47,9 @@ public class InventoryServiceTest {
     @Mock
     private MongoTemplate mongoTemplate;
 
+    @Mock
+    private EnvioService envioService;
+
     @InjectMocks
     private InventoryServiceImpl inventoryService;
 
@@ -71,6 +75,12 @@ public class InventoryServiceTest {
         inv.setStockReservado(reservado);
         inv.setStockMinimo(5L);
         inv.setUbicacion(inventario.getUbicacion());
+        return inv;
+    }
+
+    private Inventory copiaCon(long disponible, long reservado, long enTransito) {
+        Inventory inv = copiaCon(disponible, reservado);
+        inv.setStockEnTransito(enTransito);
         return inv;
     }
 
@@ -277,6 +287,17 @@ public class InventoryServiceTest {
     }
 
     @Test
+    @DisplayName("No debe eliminar un inventario con stock en tránsito")
+    public void shouldNotDeleteWithStockInTransit() {
+        when(inventoryRepository.findById(ID)).thenReturn(Optional.of(copiaCon(50, 0, 3)));
+
+        assertThatThrownBy(() -> inventoryService.deleteById(ID))
+                .isInstanceOf(InventoryException.class)
+                .hasMessageContaining("en tránsito");
+        verify(inventoryRepository, never()).delete(any());
+    }
+
+    @Test
     @DisplayName("Debe registrar una SALIDA cuando hay stock suficiente")
     public void shouldRegisterSalida() {
         InventoryMovimientoDTO dto = new InventoryMovimientoDTO();
@@ -346,23 +367,25 @@ public class InventoryServiceTest {
     }
 
     @Test
-    @DisplayName("Debe confirmar la venta restando del reservado y registrando una SALIDA con el orderId")
+    @DisplayName("Debe confirmar la venta creando el envío y dejando el stock reservado, sin registrar SALIDA")
     public void shouldConfirmarVenta() {
         InventoryCantidadDTO dto = new InventoryCantidadDTO();
         dto.setCantidad(5L);
         dto.setOrderId(900L);
-        cuandoModificaDevuelve(copiaCon(50, 5));
-        cuandoBuscaPorIdDevuelve(copiaCon(50, 5));
+        Envio envio = new Envio();
+        envio.setCodigoSeguimiento("GH-ABCDEFGHJK");
+        when(inventoryRepository.findByProductId(100L)).thenReturn(List.of(inventario));
+        when(envioService.registrarItem(900L, 100L, 5L)).thenReturn(envio);
+        cuandoBuscaPorIdDevuelve(inventario);
 
-        assertThat(inventoryService.confirmarVenta(100L, dto).getStockReservado()).isEqualTo(5L);
+        InventoryDetalleDTO resultado = inventoryService.confirmarVenta(100L, dto);
 
-        ArgumentCaptor<MovimientoInventario> captor = ArgumentCaptor.forClass(MovimientoInventario.class);
-        verify(movimientoRepository).insert(captor.capture());
-        MovimientoInventario salida = captor.getValue();
-        assertThat(salida.getTipo()).isEqualTo("SALIDA");
-        assertThat(salida.getCantidad()).isEqualTo(5L);
-        assertThat(salida.getOrderId()).isEqualTo(900L);
-        assertThat(salida.getInventoryId()).isEqualTo(ID);
+        assertThat(resultado.getCodigoSeguimiento()).isEqualTo("GH-ABCDEFGHJK");
+        // El stock sigue reservado hasta que el envío se despache
+        assertThat(resultado.getStockReservado()).isEqualTo(10L);
+        verify(movimientoRepository, never()).insert(any(MovimientoInventario.class));
+        verify(mongoTemplate, never()).findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(Inventory.class));
     }
 
     @Test
@@ -374,24 +397,38 @@ public class InventoryServiceTest {
         assertThatThrownBy(() -> inventoryService.confirmarVenta(100L, dto))
                 .isInstanceOf(InventoryException.class)
                 .hasMessageContaining("orderId");
-        verify(mongoTemplate, never()).findAndModify(any(Query.class), any(Update.class),
-                any(FindAndModifyOptions.class), eq(Inventory.class));
+        verifyNoInteractions(envioService);
         verify(movimientoRepository, never()).insert(any(MovimientoInventario.class));
     }
 
     @Test
-    @DisplayName("No debe registrar SALIDA si se confirman más unidades de las reservadas")
-    public void shouldNotRegisterSalidaWhenConfirmExceedsReserved() {
+    @DisplayName("No debe crear el envío si se confirman más unidades de las reservadas")
+    public void shouldNotCreateEnvioWhenConfirmExceedsReserved() {
         InventoryCantidadDTO dto = new InventoryCantidadDTO();
         dto.setCantidad(99L);
         dto.setOrderId(900L);
-        cuandoModificaDevuelve(null);
         when(inventoryRepository.findByProductId(100L)).thenReturn(List.of(inventario));
 
         assertThatThrownBy(() -> inventoryService.confirmarVenta(100L, dto))
                 .isInstanceOf(InventoryException.class)
                 .hasMessageContaining("reservados");
+        verifyNoInteractions(envioService);
         verify(movimientoRepository, never()).insert(any(MovimientoInventario.class));
+    }
+
+    @Test
+    @DisplayName("Debe propagar el rechazo si la orden ya tiene confirmado el producto")
+    public void shouldPropagateWhenOrderAlreadyConfirmed() {
+        InventoryCantidadDTO dto = new InventoryCantidadDTO();
+        dto.setCantidad(5L);
+        dto.setOrderId(900L);
+        when(inventoryRepository.findByProductId(100L)).thenReturn(List.of(inventario));
+        when(envioService.registrarItem(900L, 100L, 5L))
+                .thenThrow(new InventoryException("La orden 900 ya tiene confirmado el producto 100"));
+
+        assertThatThrownBy(() -> inventoryService.confirmarVenta(100L, dto))
+                .isInstanceOf(InventoryException.class)
+                .hasMessageContaining("ya tiene confirmado");
     }
 
     private void cuandoElHistorialSuma(long entradas, long salidas) {
@@ -451,6 +488,91 @@ public class InventoryServiceTest {
         assertThatThrownBy(() -> inventoryService.conciliar("x"))
                 .isInstanceOf(InventoryException.class)
                 .hasMessageContaining("no encontrado");
+    }
+
+    @Test
+    @DisplayName("Debe contar el stock en tránsito como parte del stock físico al conciliar")
+    public void shouldConciliarCountingStockInTransit() {
+        when(inventoryRepository.findById(ID)).thenReturn(Optional.of(copiaCon(40, 10, 10)));
+        cuandoElHistorialSuma(65L, 5L);
+
+        ConciliacionDTO dto = inventoryService.conciliar(ID);
+
+        assertThat(dto.getStockEnTransito()).isEqualTo(10L);
+        assertThat(dto.getStockFisico()).isEqualTo(60L);
+        assertThat(dto.getDiferencia()).isZero();
+        assertThat(dto.isCuadra()).isTrue();
+    }
+
+    private Inventory inventarioBajo(String id, long disponible, long minimo) {
+        Inventory inv = new Inventory();
+        inv.setId(id);
+        inv.setProductId(100L);
+        inv.setStockDisponible(disponible);
+        inv.setStockReservado(0L);
+        inv.setStockMinimo(minimo);
+        inv.setUbicacion("Bodega");
+        return inv;
+    }
+
+    @Test
+    @DisplayName("Debe reponer hasta el doble del mínimo filtrando por el stock leído y registrar la ENTRADA")
+    public void shouldReponerStockBajoWithReadStockFilter() {
+        Inventory bajo = inventarioBajo(ID, 3L, 5L);
+        when(mongoTemplate.find(any(Query.class), eq(Inventory.class))).thenReturn(List.of(bajo));
+        cuandoModificaDevuelve(inventarioBajo(ID, 10L, 5L));
+        cuandoBuscaPorIdDevuelve(inventarioBajo(ID, 10L, 5L));
+
+        List<InventoryDetalleDTO> repuestos = inventoryService.reponerStockBajo();
+
+        assertThat(repuestos).hasSize(1);
+        ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+        ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate).findAndModify(query.capture(), update.capture(),
+                any(FindAndModifyOptions.class), eq(Inventory.class));
+        // El filtro incluye el stock leído (3): si cambió, no matchea
+        assertThat(query.getValue().getQueryObject().get("stockDisponible")).isEqualTo(3L);
+        Document inc = (Document) update.getValue().getUpdateObject().get("$inc");
+        assertThat(inc.get("stockDisponible")).isEqualTo(7L);
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<List> entradas = ArgumentCaptor.forClass(List.class);
+        verify(movimientoRepository).insert(entradas.capture());
+        assertThat(entradas.getValue()).hasSize(1);
+        MovimientoInventario entrada = (MovimientoInventario) entradas.getValue().get(0);
+        assertThat(entrada.getTipo()).isEqualTo("ENTRADA");
+        assertThat(entrada.getCantidad()).isEqualTo(7L);
+    }
+
+    @Test
+    @DisplayName("Debe omitir el inventario cuyo stock cambió mientras se leía, sin registrar ENTRADA")
+    public void shouldSkipInventoryChangedWhileReading() {
+        Inventory a = inventarioBajo("a", 3L, 5L);
+        Inventory b = inventarioBajo("b", 2L, 5L);
+        when(mongoTemplate.find(any(Query.class), eq(Inventory.class))).thenReturn(List.of(a, b));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(Inventory.class)))
+                .thenReturn(inventarioBajo("a", 10L, 5L), (Inventory) null);
+        when(inventoryRepository.findById("a")).thenReturn(Optional.of(inventarioBajo("a", 10L, 5L)));
+
+        List<InventoryDetalleDTO> repuestos = inventoryService.reponerStockBajo();
+
+        assertThat(repuestos).hasSize(1);
+        assertThat(repuestos.get(0).getId()).isEqualTo("a");
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<List> entradas = ArgumentCaptor.forClass(List.class);
+        verify(movimientoRepository).insert(entradas.capture());
+        assertThat(entradas.getValue()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("No debe registrar movimientos si no hay inventarios con stock bajo")
+    public void shouldNotReponerWhenNothingIsLow() {
+        when(mongoTemplate.find(any(Query.class), eq(Inventory.class))).thenReturn(List.of());
+
+        assertThat(inventoryService.reponerStockBajo()).isEmpty();
+
+        verify(movimientoRepository, never()).insert(anyList());
     }
 
     @Test
