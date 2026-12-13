@@ -3,7 +3,7 @@ const URL_BASE =
 
 // El backend responde los errores como {"mensaje": "..."} (reglas de negocio)
 // o como {"campo": "mensaje"} (validaciones). Aquí se deja todo en un solo texto.
-async function pedir(url, opciones = {}) {
+export async function pedir(url, opciones = {}) {
   const respuesta = await fetch(url, {
     ...opciones,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' }
