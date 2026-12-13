@@ -1,6 +1,11 @@
 import { pedir } from './inventario'
 
-const URL_BASE = import.meta.env.VITE_ENVIOS_URL || 'http://localhost:8005/api/v1/envios'
+// Los envíos viven en el mismo microservicio que el inventario: si no se define una URL propia,
+// se parte de la de inventario (la que ya está configurada en el despliegue)
+const URL_INVENTARIO =
+  import.meta.env.VITE_INVENTARIO_URL || 'http://localhost:8005/api/v1/inventories'
+const URL_BASE =
+  import.meta.env.VITE_ENVIOS_URL || URL_INVENTARIO.replace(/\/inventories\/?$/, '/envios')
 
 // A diferencia del inventario, esta respuesta es una lista simple (no viene en formato HATEOAS)
 export async function obtenerEnvios() {
