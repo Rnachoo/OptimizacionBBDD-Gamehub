@@ -8,6 +8,7 @@ import com.inventory.models.EventoEnvio;
 import com.inventory.models.HistorialEstado;
 import com.inventory.models.Inventory;
 import com.inventory.models.ItemEnvio;
+import com.inventory.models.MotivoMovimiento;
 import com.inventory.models.MovimientoInventario;
 import com.inventory.models.dtos.EnvioDetalleDTO;
 import com.inventory.repositories.EnvioRepository;
@@ -138,6 +139,11 @@ public class EnvioServiceImpl implements EnvioService {
     // Efecto de cada evento en el stock. Si algo no cuadra se lanza la excepción y @Transactional
     // revierte también el cambio de estado
     private void moverStock(Envio envio, EventoEnvio evento) {
+        // Iniciar la devolución solo cambia el estado: las unidades todavía no han vuelto a la bodega
+        if (evento == EventoEnvio.DEVOLUCION_INICIADA) {
+            return;
+        }
+
         for (ItemEnvio item : envio.getItems()) {
             Long productId = item.getProductId();
             Long cantidad = item.getCantidad();
@@ -152,15 +158,30 @@ public class EnvioServiceImpl implements EnvioService {
                 case CANCELADO -> actualizarStock(
                         Criteria.where("productId").is(productId).and("stockReservado").gte(cantidad),
                         new Update().inc("stockReservado", -cantidad).inc("stockDisponible", cantidad));
+                case DEVOLUCION_RECIBIDA -> actualizarStock(
+                        Criteria.where("productId").is(productId),
+                        new Update().inc("stockEnRevision", cantidad));
+                case REINTEGRADO -> actualizarStock(
+                        Criteria.where("productId").is(productId).and("stockEnRevision").gte(cantidad),
+                        new Update().inc("stockEnRevision", -cantidad).inc("stockDisponible", cantidad));
+                case DESCARTADO -> actualizarStock(
+                        Criteria.where("productId").is(productId).and("stockEnRevision").gte(cantidad),
+                        new Update().inc("stockEnRevision", -cantidad));
+                case DEVOLUCION_INICIADA -> throw new IllegalStateException("DEVOLUCION_INICIADA no mueve stock");
             };
             if (inventory == null) {
                 throw new InventoryException("Stock inconsistente del producto " + productId + ": no alcanza para aplicar "
                         + evento + " al envío " + envio.getCodigoSeguimiento());
             }
 
-            // La SALIDA con orderId se registra solo al entregar
-            if (evento == EventoEnvio.ENTREGADO) {
-                registrarSalida(inventory, cantidad, envio.getOrderId());
+            // Los movimientos con orderId dejan la trazabilidad orden -> stock
+            switch (evento) {
+                case ENTREGADO -> registrarMovimiento(inventory, "SALIDA", cantidad, envio.getOrderId(), MotivoMovimiento.VENTA);
+                case DEVOLUCION_RECIBIDA -> registrarMovimiento(inventory, "ENTRADA", cantidad, envio.getOrderId(), MotivoMovimiento.DEVOLUCION);
+                case DESCARTADO -> registrarMovimiento(inventory, "SALIDA", cantidad, envio.getOrderId(), MotivoMovimiento.MERMA);
+                default -> {
+                    // RETIRADO, CANCELADO y REINTEGRADO solo mueven unidades entre estados: sin movimiento
+                }
             }
         }
     }
@@ -171,14 +192,15 @@ public class EnvioServiceImpl implements EnvioService {
                 FindAndModifyOptions.options().returnNew(true), Inventory.class);
     }
 
-    private void registrarSalida(Inventory inventory, Long cantidad, Long orderId) {
+    private void registrarMovimiento(Inventory inventory, String tipo, Long cantidad, Long orderId, MotivoMovimiento motivo) {
         MovimientoInventario mov = new MovimientoInventario();
         mov.setInventoryId(inventory.getId());
         mov.setProductId(inventory.getProductId());
-        mov.setTipo("SALIDA");
+        mov.setTipo(tipo);
         mov.setCantidad(cantidad);
         mov.setFecha(LocalDateTime.now());
         mov.setOrderId(orderId);
+        mov.setMotivo(motivo);
         this.movimientoRepository.insert(mov);
     }
 

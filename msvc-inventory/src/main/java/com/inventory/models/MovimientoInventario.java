@@ -28,4 +28,7 @@ public class MovimientoInventario {
     private Long cantidad;
     private LocalDateTime fecha;
     private Long orderId;
+
+    // Opcional: los movimientos anteriores a N2 no lo tienen
+    private MotivoMovimiento motivo;
 }

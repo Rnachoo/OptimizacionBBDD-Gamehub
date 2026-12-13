@@ -7,6 +7,7 @@ import com.inventory.models.EstadoEnvio;
 import com.inventory.models.EventoEnvio;
 import com.inventory.models.Inventory;
 import com.inventory.models.ItemEnvio;
+import com.inventory.models.MotivoMovimiento;
 import com.inventory.models.MovimientoInventario;
 import com.inventory.models.dtos.EnvioDetalleDTO;
 import com.inventory.repositories.EnvioRepository;
@@ -15,6 +16,8 @@ import org.bson.Document;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -93,6 +96,16 @@ public class EnvioServiceTest {
                 any(FindAndModifyOptions.class), eq(Inventory.class))).thenReturn(resultado);
     }
 
+    // Captura el $inc que se aplicó al stock del inventario
+    private Document incrementosAlStock() {
+        ArgumentCaptor<Update> updateStock = ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate).findAndModify(any(Query.class), updateStock.capture(),
+                any(FindAndModifyOptions.class), eq(Inventory.class));
+        return (Document) updateStock.getValue().getUpdateObject().get("$inc");
+    }
+
+    // ---------------------------------------------------------------- creación del envío
+
     @Test
     @DisplayName("Debe crear el envío con un upsert atómico y un código de seguimiento nuevo")
     public void shouldRegisterItemWithUpsert() {
@@ -126,6 +139,8 @@ public class EnvioServiceTest {
                 .hasMessageContaining("ya tiene confirmado");
     }
 
+    // ---------------------------------------------------------------- despacho, entrega y cancelación
+
     @Test
     @DisplayName("Debe despachar a mano: reclama la transición por el estado actual y pasa reservado a en tránsito")
     public void shouldDispatchManually() {
@@ -149,17 +164,14 @@ public class EnvioServiceTest {
         assertThat(set.get("estado")).isEqualTo(EstadoEnvio.EN_TRANSPORTE);
 
         // El stock pasa de reservado a en tránsito, sin movimiento en el historial
-        ArgumentCaptor<Update> updateStock = ArgumentCaptor.forClass(Update.class);
-        verify(mongoTemplate).findAndModify(any(Query.class), updateStock.capture(),
-                any(FindAndModifyOptions.class), eq(Inventory.class));
-        Document inc = (Document) updateStock.getValue().getUpdateObject().get("$inc");
+        Document inc = incrementosAlStock();
         assertThat(inc.get("stockReservado")).isEqualTo(-5L);
         assertThat(inc.get("stockEnTransito")).isEqualTo(5L);
         verify(movimientoRepository, never()).insert(any(MovimientoInventario.class));
     }
 
     @Test
-    @DisplayName("Debe entregar por código: saca de en tránsito y registra la SALIDA con el orderId")
+    @DisplayName("Debe entregar por código: saca de en tránsito y registra la SALIDA de venta con el orderId")
     public void shouldDeliverByCodeAndRegisterSalida() {
         cuandoExisteEnvio(envioEn(EstadoEnvio.EN_TRANSPORTE, new ItemEnvio(100L, 5L)));
         cuandoElEnvioSeReclama(envioEn(EstadoEnvio.ENTREGADO, new ItemEnvio(100L, 5L)));
@@ -168,19 +180,17 @@ public class EnvioServiceTest {
         EnvioDetalleDTO resultado = envioService.aplicarEvento(CODIGO, EventoEnvio.ENTREGADO);
 
         assertThat(resultado.getEstado()).isEqualTo(EstadoEnvio.ENTREGADO);
-        assertThat(resultado.getTransicionesPermitidas()).isEmpty();
+        // Desde ENTREGADO solo se puede iniciar una devolución
+        assertThat(resultado.getTransicionesPermitidas()).containsExactly(EventoEnvio.DEVOLUCION_INICIADA);
 
-        ArgumentCaptor<Update> updateStock = ArgumentCaptor.forClass(Update.class);
-        verify(mongoTemplate).findAndModify(any(Query.class), updateStock.capture(),
-                any(FindAndModifyOptions.class), eq(Inventory.class));
-        Document inc = (Document) updateStock.getValue().getUpdateObject().get("$inc");
-        assertThat(inc.get("stockEnTransito")).isEqualTo(-5L);
+        assertThat(incrementosAlStock().get("stockEnTransito")).isEqualTo(-5L);
 
         ArgumentCaptor<MovimientoInventario> salida = ArgumentCaptor.forClass(MovimientoInventario.class);
         verify(movimientoRepository).insert(salida.capture());
         assertThat(salida.getValue().getTipo()).isEqualTo("SALIDA");
         assertThat(salida.getValue().getCantidad()).isEqualTo(5L);
         assertThat(salida.getValue().getOrderId()).isEqualTo(900L);
+        assertThat(salida.getValue().getMotivo()).isEqualTo(MotivoMovimiento.VENTA);
         assertThat(salida.getValue().getInventoryId()).isEqualTo(INV_ID);
     }
 
@@ -194,10 +204,7 @@ public class EnvioServiceTest {
         EnvioDetalleDTO resultado = envioService.cambiarEstadoManual(CODIGO, EstadoEnvio.CANCELADO, "Cliente desistió");
 
         assertThat(resultado.getEstado()).isEqualTo(EstadoEnvio.CANCELADO);
-        ArgumentCaptor<Update> updateStock = ArgumentCaptor.forClass(Update.class);
-        verify(mongoTemplate).findAndModify(any(Query.class), updateStock.capture(),
-                any(FindAndModifyOptions.class), eq(Inventory.class));
-        Document inc = (Document) updateStock.getValue().getUpdateObject().get("$inc");
+        Document inc = incrementosAlStock();
         assertThat(inc.get("stockReservado")).isEqualTo(-5L);
         assertThat(inc.get("stockDisponible")).isEqualTo(5L);
         verify(movimientoRepository, never()).insert(any(MovimientoInventario.class));
@@ -224,10 +231,119 @@ public class EnvioServiceTest {
         verifyNoInteractions(mongoTemplate, movimientoRepository);
     }
 
+    // ---------------------------------------------------------------- devoluciones
+
     @Test
-    @DisplayName("Debe rechazar por código un evento que solo se puede aplicar a mano")
-    public void shouldRejectManualOnlyEventByCode() {
-        assertThatThrownBy(() -> envioService.aplicarEvento(CODIGO, EventoEnvio.CANCELADO))
+    @DisplayName("Debe iniciar la devolución por código sin mover stock ni registrar movimientos")
+    public void shouldStartReturnWithoutMovingStock() {
+        cuandoExisteEnvio(envioEn(EstadoEnvio.ENTREGADO, new ItemEnvio(100L, 5L)));
+        cuandoElEnvioSeReclama(envioEn(EstadoEnvio.DEVOLUCION_SOLICITADA, new ItemEnvio(100L, 5L)));
+
+        EnvioDetalleDTO resultado = envioService.aplicarEvento(CODIGO, EventoEnvio.DEVOLUCION_INICIADA);
+
+        assertThat(resultado.getEstado()).isEqualTo(EstadoEnvio.DEVOLUCION_SOLICITADA);
+        assertThat(resultado.getTransicionesPermitidas()).containsExactly(EventoEnvio.DEVOLUCION_RECIBIDA);
+        verify(mongoTemplate, never()).findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(Inventory.class));
+        verifyNoInteractions(movimientoRepository);
+    }
+
+    @Test
+    @DisplayName("Debe recibir la devolución: suma a en revisión y registra una ENTRADA con motivo DEVOLUCION")
+    public void shouldReceiveReturnAsEntradaInRevision() {
+        cuandoExisteEnvio(envioEn(EstadoEnvio.DEVOLUCION_SOLICITADA, new ItemEnvio(100L, 5L)));
+        cuandoElEnvioSeReclama(envioEn(EstadoEnvio.EN_REVISION, new ItemEnvio(100L, 5L)));
+        cuandoElStockSeMueve(inventario(40, 0, 0));
+
+        EnvioDetalleDTO resultado = envioService.aplicarEvento(CODIGO, EventoEnvio.DEVOLUCION_RECIBIDA);
+
+        assertThat(resultado.getEstado()).isEqualTo(EstadoEnvio.EN_REVISION);
+        assertThat(resultado.getTransicionesPermitidas())
+                .containsExactlyInAnyOrder(EventoEnvio.REINTEGRADO, EventoEnvio.DESCARTADO);
+        assertThat(incrementosAlStock().get("stockEnRevision")).isEqualTo(5L);
+
+        ArgumentCaptor<MovimientoInventario> entrada = ArgumentCaptor.forClass(MovimientoInventario.class);
+        verify(movimientoRepository).insert(entrada.capture());
+        assertThat(entrada.getValue().getTipo()).isEqualTo("ENTRADA");
+        assertThat(entrada.getValue().getCantidad()).isEqualTo(5L);
+        assertThat(entrada.getValue().getOrderId()).isEqualTo(900L);
+        assertThat(entrada.getValue().getMotivo()).isEqualTo(MotivoMovimiento.DEVOLUCION);
+    }
+
+    @Test
+    @DisplayName("Debe reintegrar a mano: pasa de en revisión a disponible, sin movimiento")
+    public void shouldReintegrateManually() {
+        cuandoExisteEnvio(envioEn(EstadoEnvio.EN_REVISION, new ItemEnvio(100L, 5L)));
+        cuandoElEnvioSeReclama(envioEn(EstadoEnvio.REINTEGRADO, new ItemEnvio(100L, 5L)));
+        cuandoElStockSeMueve(inventario(45, 0, 0));
+
+        EnvioDetalleDTO resultado = envioService.cambiarEstadoManual(CODIGO, EstadoEnvio.REINTEGRADO, "Producto en buen estado");
+
+        assertThat(resultado.getEstado()).isEqualTo(EstadoEnvio.REINTEGRADO);
+        assertThat(resultado.getTransicionesPermitidas()).isEmpty();
+        Document inc = incrementosAlStock();
+        assertThat(inc.get("stockEnRevision")).isEqualTo(-5L);
+        assertThat(inc.get("stockDisponible")).isEqualTo(5L);
+        verify(movimientoRepository, never()).insert(any(MovimientoInventario.class));
+    }
+
+    @Test
+    @DisplayName("Debe descartar a mano: sale de en revisión y registra una SALIDA con motivo MERMA")
+    public void shouldDiscardManuallyAsMerma() {
+        cuandoExisteEnvio(envioEn(EstadoEnvio.EN_REVISION, new ItemEnvio(100L, 5L)));
+        cuandoElEnvioSeReclama(envioEn(EstadoEnvio.DESCARTADO, new ItemEnvio(100L, 5L)));
+        cuandoElStockSeMueve(inventario(40, 0, 0));
+
+        EnvioDetalleDTO resultado = envioService.cambiarEstadoManual(CODIGO, EstadoEnvio.DESCARTADO, "Producto dañado");
+
+        assertThat(resultado.getEstado()).isEqualTo(EstadoEnvio.DESCARTADO);
+        assertThat(incrementosAlStock().get("stockEnRevision")).isEqualTo(-5L);
+
+        ArgumentCaptor<MovimientoInventario> salida = ArgumentCaptor.forClass(MovimientoInventario.class);
+        verify(movimientoRepository).insert(salida.capture());
+        assertThat(salida.getValue().getTipo()).isEqualTo("SALIDA");
+        assertThat(salida.getValue().getCantidad()).isEqualTo(5L);
+        assertThat(salida.getValue().getOrderId()).isEqualTo(900L);
+        assertThat(salida.getValue().getMotivo()).isEqualTo(MotivoMovimiento.MERMA);
+    }
+
+    @Test
+    @DisplayName("Debe rechazar la devolución de un envío que no se ha entregado")
+    public void shouldRejectReturnOfShipmentNotDelivered() {
+        cuandoExisteEnvio(envioEn(EstadoEnvio.EN_TRANSPORTE, new ItemEnvio(100L, 5L)));
+
+        assertThatThrownBy(() -> envioService.cambiarEstadoManual(CODIGO, EstadoEnvio.DEVOLUCION_SOLICITADA, null))
+                .isInstanceOf(TransicionInvalidaException.class);
+        verifyNoInteractions(mongoTemplate, movimientoRepository);
+    }
+
+    @Test
+    @DisplayName("Debe rechazar reintegrar una devolución que aún no se recibe")
+    public void shouldRejectReintegrateBeforeReceiving() {
+        cuandoExisteEnvio(envioEn(EstadoEnvio.DEVOLUCION_SOLICITADA, new ItemEnvio(100L, 5L)));
+
+        assertThatThrownBy(() -> envioService.cambiarEstadoManual(CODIGO, EstadoEnvio.REINTEGRADO, null))
+                .isInstanceOf(TransicionInvalidaException.class);
+        verifyNoInteractions(mongoTemplate, movimientoRepository);
+    }
+
+    @Test
+    @DisplayName("Debe rechazar una segunda devolución sobre un envío ya reintegrado")
+    public void shouldRejectSecondReturn() {
+        cuandoExisteEnvio(envioEn(EstadoEnvio.REINTEGRADO, new ItemEnvio(100L, 5L)));
+
+        assertThatThrownBy(() -> envioService.aplicarEvento(CODIGO, EventoEnvio.DEVOLUCION_INICIADA))
+                .isInstanceOf(TransicionInvalidaException.class);
+        verifyNoInteractions(mongoTemplate, movimientoRepository);
+    }
+
+    // ---------------------------------------------------------------- reglas generales
+
+    @ParameterizedTest(name = "{0} solo se puede aplicar a mano")
+    @EnumSource(value = EventoEnvio.class, names = {"CANCELADO", "REINTEGRADO", "DESCARTADO"})
+    @DisplayName("Debe rechazar por código los eventos que solo se pueden aplicar a mano")
+    public void shouldRejectManualOnlyEventsByCode(EventoEnvio evento) {
+        assertThatThrownBy(() -> envioService.aplicarEvento(CODIGO, evento))
                 .isInstanceOf(InventoryException.class)
                 .hasMessageContaining("manualmente");
         verifyNoInteractions(envioRepository, mongoTemplate);

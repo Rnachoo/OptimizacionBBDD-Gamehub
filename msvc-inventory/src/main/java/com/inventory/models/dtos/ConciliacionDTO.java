@@ -15,7 +15,8 @@ public class ConciliacionDTO {
     private Long stockDisponible;
     private Long stockReservado;
     private Long stockEnTransito;
-    // Unidades físicas: disponible + reservado + en tránsito
+    private Long stockEnRevision;
+    // Unidades físicas: disponible + reservado + en tránsito + en revisión
     private Long stockFisico;
     private Long totalEntradas;
     private Long totalSalidas;

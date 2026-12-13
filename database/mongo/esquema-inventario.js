@@ -1,9 +1,14 @@
 // Crea las colecciones del microservicio de inventario con validación e índices.
+// Es idempotente: se puede volver a correr para actualizar las validaciones.
 // Uso: mongosh "<MONGODB_URI>" mongo/esquema-inventario.js
 
 db = db.getSiblingDB("gamehub_inventario");
 
-const ESTADOS_ENVIO = ["PENDIENTE_DESPACHO", "EN_TRANSPORTE", "ENTREGADO", "CANCELADO"];
+const ESTADOS_ENVIO = [
+  "PENDIENTE_DESPACHO", "EN_TRANSPORTE", "ENTREGADO", "CANCELADO",
+  "DEVOLUCION_SOLICITADA", "EN_REVISION", "REINTEGRADO", "DESCARTADO"
+];
+const MOTIVOS_MOVIMIENTO = ["VENTA", "DEVOLUCION", "MERMA", "AJUSTE", "REPOSICION"];
 
 const reglasInventarios = {
   $jsonSchema: {
@@ -14,6 +19,7 @@ const reglasInventarios = {
       stockDisponible: { bsonType: ["long", "int"], minimum: 0, description: "No puede ser negativo" },
       stockReservado:  { bsonType: ["long", "int"], minimum: 0, description: "No puede ser negativo" },
       stockEnTransito: { bsonType: ["long", "int"], minimum: 0, description: "Unidades despachadas sin entregar (opcional)" },
+      stockEnRevision: { bsonType: ["long", "int"], minimum: 0, description: "Unidades devueltas en inspección (opcional)" },
       stockMinimo:     { bsonType: ["long", "int"], minimum: 0, description: "No puede ser negativo" },
       ubicacion:       { bsonType: "string", minLength: 1, description: "Ubicación en bodega, obligatoria" },
       fechaUltimaActualizacion: { bsonType: "date" }
@@ -31,7 +37,8 @@ const reglasMovimientos = {
       tipo:        { enum: ["ENTRADA", "SALIDA"], description: "Solo ENTRADA o SALIDA" },
       cantidad:    { bsonType: ["long", "int"], minimum: 1, description: "Mayor que cero" },
       fecha:       { bsonType: "date" },
-      orderId:     { bsonType: ["long", "int"], minimum: 1, description: "Orden de Oracle que originó la salida (opcional)" }
+      orderId:     { bsonType: ["long", "int"], minimum: 1, description: "Orden de Oracle que originó el movimiento (opcional)" },
+      motivo:      { enum: MOTIVOS_MOVIMIENTO, description: "Por qué se movió el stock (opcional)" }
     }
   }
 };
@@ -62,7 +69,7 @@ const reglasEnvios = {
         bsonType: "array",
         minItems: 1,
         maxItems: 10,
-        description: "Embebido y acotado: por eso no va en otra colección",
+        description: "Embebido y acotado (como máximo 6 estados por envío): por eso no va en otra colección",
         items: {
           bsonType: "object",
           required: ["fecha", "estado", "origen"],

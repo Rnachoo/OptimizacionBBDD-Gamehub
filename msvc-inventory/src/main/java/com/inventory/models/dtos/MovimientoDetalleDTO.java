@@ -1,5 +1,6 @@
 package com.inventory.models.dtos;
 
+import com.inventory.models.MotivoMovimiento;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -18,4 +19,5 @@ public class MovimientoDetalleDTO {
     private Long cantidad;
     private LocalDateTime fecha;
     private Long orderId;
+    private MotivoMovimiento motivo;
 }

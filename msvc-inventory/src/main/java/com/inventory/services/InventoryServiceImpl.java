@@ -3,6 +3,7 @@ package com.inventory.services;
 import com.inventory.exceptions.InventoryException;
 import com.inventory.models.Envio;
 import com.inventory.models.Inventory;
+import com.inventory.models.MotivoMovimiento;
 import com.inventory.models.MovimientoInventario;
 import com.inventory.models.dtos.*;
 import com.inventory.repositories.InventoryRepository;
@@ -80,7 +81,7 @@ public class InventoryServiceImpl implements InventoryService {
 
         if (dto.getMovimientosDTO() != null) {
             for (MovimientoDetalleDTO mov : dto.getMovimientosDTO()) {
-                registrarEnHistorial(inventory, mov.getTipo(), mov.getCantidad());
+                registrarEnHistorial(inventory, mov.getTipo(), mov.getCantidad(), mov.getMotivo());
             }
         }
         log.info("Inventario " + inventory.getId() + " creado");
@@ -107,7 +108,7 @@ public class InventoryServiceImpl implements InventoryService {
         // El ajuste queda en el historial como ENTRADA o SALIDA por la diferencia
         long diferencia = nuevo - anterior.getStockDisponible();
         if (diferencia != 0) {
-            registrarEnHistorial(anterior, diferencia > 0 ? "ENTRADA" : "SALIDA", Math.abs(diferencia));
+            registrarEnHistorial(anterior, diferencia > 0 ? "ENTRADA" : "SALIDA", Math.abs(diferencia), MotivoMovimiento.AJUSTE);
         }
         log.info("Ajuste manual del inventario " + id + ": " + anterior.getStockDisponible() + " -> " + nuevo);
         return findByID(id);
@@ -117,8 +118,8 @@ public class InventoryServiceImpl implements InventoryService {
     @Override
     public void deleteById(String id) {
         Inventory inventory = buscar(id);
-        if (inventory.getStockReservado() > 0 || enTransito(inventory) > 0) {
-            throw new InventoryException("No se puede eliminar el inventario dado que hay productos reservados o en tránsito");
+        if (inventory.getStockReservado() > 0 || enTransito(inventory) > 0 || enRevision(inventory) > 0) {
+            throw new InventoryException("No se puede eliminar el inventario dado que hay productos reservados, en tránsito o en revisión");
         }
         this.movimientoRepository.deleteByInventoryId(id);
         this.inventoryRepository.delete(inventory);
@@ -200,7 +201,7 @@ public class InventoryServiceImpl implements InventoryService {
             throw new InventoryException("Stock insuficiente, Solicitado:" + cantidad + ", Disponible:" + actual.getStockDisponible());
         }
 
-        registrarEnHistorial(inventory, tipo, cantidad);
+        registrarEnHistorial(inventory, tipo, cantidad, MotivoMovimiento.AJUSTE);
         log.info("Movimiento " + tipo + " de " + cantidad + " en inventario " + id);
         return findByID(id);
     }
@@ -241,7 +242,7 @@ public class InventoryServiceImpl implements InventoryService {
                 log.warn("Reposición omitida: el stock del inventario " + inv.getId() + " cambió mientras se leía");
                 continue;
             }
-            entradas.add(nuevoMovimiento(repuesto, "ENTRADA", cantidad, ahora));
+            entradas.add(nuevoMovimiento(repuesto, "ENTRADA", cantidad, ahora, MotivoMovimiento.REPOSICION));
             ids.add(repuesto.getId());
         }
         if (ids.isEmpty()) return List.of();
@@ -282,6 +283,7 @@ public class InventoryServiceImpl implements InventoryService {
         dto.setStockDisponible(inventory.getStockDisponible());
         dto.setStockReservado(inventory.getStockReservado());
         dto.setStockEnTransito(enTransito(inventory));
+        dto.setStockEnRevision(enRevision(inventory));
         dto.setStockFisico(fisico);
         dto.setTotalEntradas(entradas);
         dto.setTotalSalidas(salidas);
@@ -291,14 +293,19 @@ public class InventoryServiceImpl implements InventoryService {
         return dto;
     }
 
-    // Unidades físicas del producto: disponible + reservado + en tránsito.
-    // Si se agregan más estados de stock (p. ej. en revisión), se suman aquí
+    // Unidades físicas del producto: disponible + reservado + en tránsito + en revisión.
+    // Si se agregan más estados de stock, se suman aquí
     private long stockFisico(Inventory inventory) {
-        return inventory.getStockDisponible() + inventory.getStockReservado() + enTransito(inventory);
+        return inventory.getStockDisponible() + inventory.getStockReservado()
+                + enTransito(inventory) + enRevision(inventory);
     }
 
     private long enTransito(Inventory inventory) {
         return inventory.getStockEnTransito() == null ? 0L : inventory.getStockEnTransito();
+    }
+
+    private long enRevision(Inventory inventory) {
+        return inventory.getStockEnRevision() == null ? 0L : inventory.getStockEnRevision();
     }
 
     // Equivalente al FOR UPDATE de Oracle: el filtro y el $inc ocurren en una sola operación atómica
@@ -308,23 +315,19 @@ public class InventoryServiceImpl implements InventoryService {
                 FindAndModifyOptions.options().returnNew(true), Inventory.class);
     }
 
-    private void registrarEnHistorial(Inventory inventory, String tipo, Long cantidad) {
-        registrarEnHistorial(inventory, tipo, cantidad, null);
+    private void registrarEnHistorial(Inventory inventory, String tipo, Long cantidad, MotivoMovimiento motivo) {
+        this.movimientoRepository.insert(nuevoMovimiento(inventory, tipo, cantidad, LocalDateTime.now(), motivo));
     }
 
-    private void registrarEnHistorial(Inventory inventory, String tipo, Long cantidad, Long orderId) {
-        MovimientoInventario mov = nuevoMovimiento(inventory, tipo, cantidad, LocalDateTime.now());
-        mov.setOrderId(orderId);
-        this.movimientoRepository.insert(mov);
-    }
-
-    private MovimientoInventario nuevoMovimiento(Inventory inventory, String tipo, Long cantidad, LocalDateTime fecha) {
+    private MovimientoInventario nuevoMovimiento(Inventory inventory, String tipo, Long cantidad,
+                                                 LocalDateTime fecha, MotivoMovimiento motivo) {
         MovimientoInventario mov = new MovimientoInventario();
         mov.setInventoryId(inventory.getId());
         mov.setProductId(inventory.getProductId());
         mov.setTipo(tipo);
         mov.setCantidad(cantidad);
         mov.setFecha(fecha);
+        mov.setMotivo(motivo);
         return mov;
     }
 
@@ -355,6 +358,7 @@ public class InventoryServiceImpl implements InventoryService {
         dto.setStockDisponible(inventory.getStockDisponible());
         dto.setStockReservado(inventory.getStockReservado());
         dto.setStockEnTransito(enTransito(inventory));
+        dto.setStockEnRevision(enRevision(inventory));
         dto.setStockMinimo(inventory.getStockMinimo());
         dto.setUbicacion(inventory.getUbicacion());
         dto.setMovimientosDTO(movimientos.stream()
@@ -367,6 +371,7 @@ public class InventoryServiceImpl implements InventoryService {
                     m.setCantidad(mov.getCantidad());
                     m.setFecha(mov.getFecha());
                     m.setOrderId(mov.getOrderId());
+                    m.setMotivo(mov.getMotivo());
                     return m;
                 }).toList());
         return dto;
