@@ -1,0 +1,145 @@
+.vista-gamehub {
+  margin-block: 1.5rem 2rem;
+}
+
+.columnas-gamehub {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.panel-gamehub {
+  min-width: 0;
+  padding: 1.25rem;
+  background: var(--superficie);
+  border: 1px solid rgb(199 213 224 / 22%);
+  border-radius: var(--radio-borde);
+}
+
+.panel-gamehub h2 {
+  font-size: 1.2rem;
+}
+
+.titulo-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem;
+  margin-bottom: .75rem;
+}
+
+.titulo-panel :is(h1, h2) {
+  margin: 0;
+}
+
+.secciones-gamehub,
+.campos-gamehub,
+.fila-carrito {
+  display: grid;
+  gap: .9rem;
+}
+
+.campos-gamehub label,
+.campo-gamehub {
+  display: grid;
+  gap: .3rem;
+}
+
+.campos-gamehub :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  min-width: 0;
+  padding: .45rem .6rem;
+  background: var(--color-grafito);
+  color: var(--color-texto);
+  border: 1px solid rgb(199 213 224 / 50%);
+  border-radius: var(--radio-borde);
+}
+
+.campos-gamehub .casilla-gamehub {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+}
+
+.par-campos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+
+.campo-dias {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+}
+
+.fila-carrito,
+.lista-productos li {
+  padding-block: .75rem;
+  border-bottom: 1px solid rgb(199 213 224 / 22%);
+}
+
+.lista-productos,
+.referencias-checkout {
+  list-style: none;
+  padding: 0;
+  margin-bottom: 0;
+}
+
+.lista-productos li,
+.referencias-checkout,
+.totales-gamehub div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.lista-productos small {
+  display: block;
+}
+
+.resultado-checkout,
+.pasos-checkout {
+  margin-top: 1rem;
+}
+
+.pasos-checkout li {
+  padding-block: .25rem;
+}
+
+.pasos-checkout p,
+.totales-gamehub dd {
+  margin: 0;
+}
+
+.texto-exito {
+  color: var(--color-acento);
+}
+
+.salida-plsql {
+  margin: 0;
+  padding: .85rem;
+  max-height: 22rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--color-grafito);
+  border-radius: var(--radio-borde);
+  color: var(--color-texto);
+}
+
+@media (max-width: 760px) {
+  .columnas-gamehub {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 390px) {
+  .par-campos {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,6 +1,6 @@
 import logo from '../assets/logo.png'
 
-export default function Cabecera({ vistas, vistaActiva, onCambiarVista }) {
+export default function Cabecera({ vistas, vistaActiva }) {
   return (
     <header className="encabezado">
       <div className="contenedor">
@@ -14,10 +14,6 @@ export default function Cabecera({ vistas, vistaActiva, onCambiarVista }) {
                 <a
                   href={'#' + vista.id}
                   aria-current={vista.id === vistaActiva ? 'page' : undefined}
-                  onClick={(evento) => {
-                    evento.preventDefault()
-                    onCambiarVista(vista.id)
-                  }}
                 >
                   {vista.titulo}
                 </a>
