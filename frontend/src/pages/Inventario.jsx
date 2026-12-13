@@ -96,6 +96,7 @@ function PanelInventario({ inventario, ocupado, onMovimiento, onMinimo }) {
               <tr>
                 <th scope="col">Fecha</th>
                 <th scope="col">Tipo</th>
+                <th scope="col">Orden</th>
                 <th scope="col" className="text-end">Cantidad</th>
               </tr>
             </thead>
@@ -104,6 +105,7 @@ function PanelInventario({ inventario, ocupado, onMovimiento, onMinimo }) {
                 <tr key={movimiento.id ?? indice}>
                   <td>{formatearFecha(movimiento.fecha)}</td>
                   <td>{movimiento.tipo === 'ENTRADA' ? 'Entrada' : 'Salida'}</td>
+                  <td>{movimiento.orderId ?? '—'}</td>
                   <td className="text-end">{movimiento.cantidad}</td>
                 </tr>
               ))}

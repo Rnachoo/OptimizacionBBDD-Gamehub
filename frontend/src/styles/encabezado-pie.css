@@ -14,7 +14,8 @@
 
 .nav-principal ul {
   display: flex;
-  gap: 2rem;
+  flex-wrap: wrap;
+  gap: .65rem 1.5rem;
   list-style: none;
   margin: 0;
   padding: 0;

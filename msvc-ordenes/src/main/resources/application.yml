@@ -1,0 +1,10 @@
+server:
+  port: ${ORDENES_PORT:8006}
+
+spring:
+  application:
+    name: msvc-ordenes
+
+springdoc:
+  swagger-ui:
+    path: /docs/swagger-ui.html
