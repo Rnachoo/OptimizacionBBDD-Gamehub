@@ -13,6 +13,8 @@ target/
 *.iml
 *.ipr
 
+###Pruebas SQL###
+sql/pruebas/resultado_pruebas.txt
 
 ### Eclipse ###
 .apt_generated
