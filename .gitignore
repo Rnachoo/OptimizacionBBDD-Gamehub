@@ -44,3 +44,22 @@ data/
 application-local.yml
 application-*.local.yml
 .idea/
+# Configuracion local y credenciales
+.env
+.env.*
+*.env
+!.env.example
+Wallet_*/
+wallet/
+*.zip
+*.sso
+*.p12
+*.jks
+*.pem
+*.key
+tnsnames.ora
+sqlnet.ora
+application-local.properties
+application-*.local.properties
+node_modules/
+dist/

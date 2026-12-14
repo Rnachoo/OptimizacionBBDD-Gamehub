@@ -1,0 +1,21 @@
+SELECT name, type, line, position, text
+FROM user_errors
+WHERE name IN ('PKG_MSVC_ORDENES', 'PKG_MSVC_PAGOS', 'TRG_ORDER_ITEMS_VALIDA_CANTIDAD',
+    'TRG_PAGOS_BLOQUEA_MODIFICACION', 'TRG_PAGOS_BLOQUEA_DELETE', 'TRG_PAGOS_AUDITORIA_SENTENCIA')
+ORDER BY name, type, sequence;
+
+DECLARE
+    v_validos PLS_INTEGER;
+BEGIN
+    SELECT COUNT(*) INTO v_validos
+    FROM user_objects
+    WHERE object_name IN ('PKG_MSVC_ORDENES', 'PKG_MSVC_PAGOS', 'TRG_ORDER_ITEMS_VALIDA_CANTIDAD',
+        'TRG_PAGOS_BLOQUEA_MODIFICACION', 'TRG_PAGOS_BLOQUEA_DELETE', 'TRG_PAGOS_AUDITORIA_SENTENCIA')
+      AND object_type IN ('PACKAGE', 'PACKAGE BODY', 'TRIGGER')
+      AND status = 'VALID';
+
+    IF v_validos <> 8 THEN
+        RAISE_APPLICATION_ERROR(-20999, 'Faltan objetos o hay objetos invalidos en GameHub EFT.');
+    END IF;
+END;
+/

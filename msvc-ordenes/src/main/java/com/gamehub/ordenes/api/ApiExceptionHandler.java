@@ -72,7 +72,8 @@ public class ApiExceptionHandler {
                 case 2290 -> "El valor indicado incumple una restricción de Oracle.";
                 case 20011 -> "No se puede registrar una orden sin ítems.";
                 case 20012 -> "Las cantidades de los ítems deben ser mayores a cero.";
-                case 20013, 20014, 20016 -> "El cambio de estado no cumple las reglas de Oracle.";
+                case 20013, 20014 -> "El cambio de estado no cumple las reglas de Oracle.";
+                case 20016 -> "Los datos de la orden no cumplen las reglas de Oracle.";
                 case 20015 -> "El número de días indicado no es válido para la cancelación.";
                 case 20017 -> "El subtotal no coincide con el total de los ítems.";
                 case 2291 -> "El usuario o uno de los productos no existe en Oracle.";
