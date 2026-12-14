@@ -29,32 +29,12 @@ import java.util.StringJoiner;
 
 public class OrdenesOracle {
 
-    // Adapta el JSON al tipo del package hasta que esté disponible prc_registrar_orden_json.
     private static final String REGISTRAR_ORDEN = """
-            DECLARE
-                v_items_json CLOB := ?;
-                v_items pkg_msvc_ordenes.t_items_varray := pkg_msvc_ordenes.t_items_varray();
             BEGIN
-                FOR item IN (
-                    SELECT product_id, cantidad, precio_unit
-                    FROM JSON_TABLE(v_items_json, '$[*]' ERROR ON ERROR COLUMNS (
-                        posicion FOR ORDINALITY,
-                        product_id NUMBER PATH '$.productId',
-                        cantidad NUMBER PATH '$.cantidad',
-                        precio_unit NUMBER PATH '$.precioUnitario'
-                    ))
-                    ORDER BY posicion
-                ) LOOP
-                    v_items.EXTEND;
-                    v_items(v_items.LAST).product_id := item.product_id;
-                    v_items(v_items.LAST).cantidad := item.cantidad;
-                    v_items(v_items.LAST).precio_unit := item.precio_unit;
-                END LOOP;
-
-                pkg_msvc_ordenes.prc_registrar_orden_bulk(
+                pkg_msvc_ordenes.prc_registrar_orden_json(
+                    p_items_json => ?,
                     p_user_id => ?,
                     p_codigo_promo => NULL,
-                    p_items => v_items,
                     p_order_id => ?
                 );
             END;

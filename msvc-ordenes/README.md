@@ -1,6 +1,6 @@
 # GameHub · Registro de órdenes en Oracle
 
-Usa Java 21 y el esquema de desarrollo donde están compilados `PKG_MSVC_ORDENES` y su cuerpo. El servicio conecta con el esquema propietario del package y espera la firma pública de `PRC_REGISTRAR_ORDEN_BULK` que recibe usuario, código de promoción, VARRAY de ítems e ID de salida.
+Usa Java 21 y el esquema de desarrollo donde están compilados `PKG_MSVC_ORDENES` y su cuerpo. El servicio conecta con el esquema propietario del package y espera la firma pública de `PRC_REGISTRAR_ORDEN_JSON` que recibe usuario, código de promoción, un CLOB de ítems e ID de salida.
 
 En PowerShell, con `JAVA_HOME` apuntando a un JDK 21, configura la conexión y ejecuta el módulo desde la raíz del proyecto:
 
@@ -40,7 +40,7 @@ FROM order_items
 WHERE order_id = :order_id;
 ```
 
-El servicio arma el VARRAY en un bloque PL/SQL que llama al procedimiento existente. Si el package todavía no está instalado, usa el DDL vigente del equipo. El package que usa este registro espera, entre otras columnas, `orders.codigo_promo` y `order_items.precio_unit`.
+El package convierte el JSON en un VARRAY y llama al procedimiento de registro masivo. En un esquema de pruebas vacío, usa `sql/instalar.sql`. El package que usa este registro espera, entre otras columnas, `orders.codigo_promo` y `order_items.precio_unit`.
 
 ## Cambio de estado y checkout
 

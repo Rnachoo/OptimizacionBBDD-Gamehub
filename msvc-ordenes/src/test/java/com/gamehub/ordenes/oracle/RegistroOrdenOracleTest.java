@@ -52,7 +52,7 @@ class RegistroOrdenOracleTest {
     void preparar() throws SQLException {
         when(fuente.getConnection()).thenReturn(conexion);
         when(conexion.getAutoCommit()).thenReturn(true);
-        when(conexion.prepareCall(contains("pkg_msvc_ordenes.prc_registrar_orden_bulk"))).thenReturn(llamada);
+        when(conexion.prepareCall(contains("pkg_msvc_ordenes.prc_registrar_orden_json"))).thenReturn(llamada);
 
         var ordenes = new OrdenesOracle(json, new JdbcTemplate(fuente), new JdbcTransactionManager(fuente));
         mvc = MockMvcBuilders.standaloneSetup(new OrdenController(ordenes))

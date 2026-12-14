@@ -13,7 +13,7 @@ export default function Pagos({ mostrarSalida }) {
     return ejecutar(async () => {
       const resultado = await consultarPagosPendientes()
       setPendientes(resultado)
-      mostrarSalida(resultado.salidaPlSql)
+      mostrarSalida(resultado.salidaPlsql.join('\n'))
     })
   }
 
@@ -23,7 +23,7 @@ export default function Pagos({ mostrarSalida }) {
     evento.preventDefault()
     return ejecutar(async () => {
       const resultado = await aprobarPagos(medio)
-      mostrarSalida(resultado?.salidaPlSql)
+      mostrarSalida(resultado.salidaPlsql.join('\n'))
       setPendientes(await consultarPagosPendientes())
     })
   }
